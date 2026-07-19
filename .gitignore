@@ -1,0 +1,41 @@
+# Target Build Outputs
+target/
+*.egg-info/
+dist/
+.elst/
+
+# Java / Maven Locks
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.next
+pom.xml.versionsBackup
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+.mvn/timing.properties
+.project
+.classpath
+.factorypath
+.settings/
+
+# Node / Angular Ecosystem
+node_modules/
+.angular/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Infrastructure Data Volumes & Security
+mednode-infra/registry_data/
+mednode-infra/vault_data/
+*.db
+*.p12
+*.jks
+
+# IDE & OS Environmental Noise
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
