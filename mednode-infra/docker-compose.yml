@@ -1,0 +1,38 @@
+services:
+  mednode_registry_db:
+    image: postgres:17-alpine
+    container_name: mednode_registry_db
+    environment:
+      POSTGRES_USER: mednode_admin
+      POSTGRES_PASSWORD: RegistrySecurePassword123
+      POSTGRES_DB: practitioner_registry_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - registry_data:/var/lib/postgresql/data
+    networks:
+      - mednode_isolated_net
+    restart: unless-stopped
+
+  mednode_vault_db:
+    image: postgres:17-alpine
+    container_name: mednode_vault_db
+    environment:
+      POSTGRES_USER: vault_guard
+      POSTGRES_PASSWORD: VaultAirGappedPassword456
+      POSTGRES_DB: patient_vault_db
+    ports:
+      - "5434:5432"
+    volumes:
+      - vault_data:/var/lib/postgresql/data
+    networks:
+      - mednode_isolated_net
+    restart: unless-stopped
+
+volumes:
+  registry_data:
+  vault_data:
+
+networks:
+  mednode_isolated_net:
+    driver: bridge
