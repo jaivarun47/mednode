@@ -2,8 +2,8 @@
 
 > **Prepared by:** Static Code Analysis · Principal Architect Review
 > **Codebase Root:** `/home/oggy/Projects/mednode-workspace`
-> **Analysis Date:** 2026-07-23
-> **Modules Analyzed:** `mednode-backend-registry` (Node B) · `mednode-backend-vault` (Node A) · `mednode-frontend`
+> **Analysis Date:** 2026-07-23 · **Last Updated:** 2026-07-27 (React migration)
+> **Modules Analyzed:** `mednode-backend-registry` (Node B) · `mednode-backend-vault` (Node A) · `mednode-frontend` (Vite + React 19)
 
 ---
 
@@ -15,10 +15,10 @@ Project Mednode is built on a **deliberately asymmetric dual-node microservices 
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
-│  Browser Client  (Angular 22 SPA @ Port 4200)                  │
+│  Browser Client  (Vite + React 19 SPA @ Port 4200)             │
 │  ┌──────────────────────────────────────────────────────────┐  │
 │  │  Web Crypto API  (window.crypto.subtle)                   │  │
-│  │  RSA-OAEP 2048-bit KeyPair — Volatile DOM Memory Only    │  │
+│  │  RSA-OAEP 2048-bit KeyPair — Volatile useRef Only        │  │
 │  └──────────────────────────────────────────────────────────┘  │
 │         │  Authorization: Bearer <JWT>                          │
 │         ▼                                                        │
@@ -79,11 +79,11 @@ The two PostgreSQL instances run as **completely independent OCI containers** wi
 - This ensures Node A is inaccessible directly from the internet or from any caller without the internal token
 
 **Layer 3 — Client-Side RSA/AES End-to-End Encryption (E2EE)**
-- The Angular client generates a transient 2048-bit RSA-OAEP keypair in volatile browser memory via `window.crypto.subtle`
+- The React client (`DoctorDashboardPage`) generates a transient 2048-bit RSA-OAEP keypair in volatile browser memory via `window.crypto.subtle`, stored exclusively in a `useRef<CryptoKeyPair>` — never in `useState`, `localStorage`, or any serializable store
 - The public key (PEM/SPKI format) is sent in the record request payload
 - Node A encrypts the clinical payload with a fresh 256-bit AES-GCM key, then wraps the AES key using the doctor's RSA public key
 - The ciphertext bundle (`{encryptedKey, iv, ciphertext}`) is returned as a Base64 JSON envelope
-- The Angular client unwraps the AES key using the in-memory private key — **the private key never leaves the browser**
+- The React client unwraps the AES key using the in-memory private key — **the private key never leaves the browser**
 
 ---
 
@@ -494,16 +494,21 @@ return new TextDecoder().decode(decryptedBuffer);
 
 ### Phase 6 — Volatile Lease Expiry
 
-`DoctorDashboardComponent` starts a 60-second countdown immediately after successful decryption:
+`DoctorDashboardPage` starts a 60-second countdown immediately after successful decryption:
 ```typescript
-this.timerInterval = setInterval(() => {
-  if (--this.countdownSeconds <= 0) {
-    this.clearTimer();
-    this.decryptedData = null;  // Purges DOM-bound clinical data
-  }
+timerRef.current = setInterval(() => {
+  setCountdown((c) => {
+    if (c <= 1) {
+      clearInterval(timerRef.current!);
+      timerRef.current = null;
+      setDecryptedData(null);  // Purges DOM-bound clinical data from React state
+      return 0;
+    }
+    return c - 1;
+  });
 }, 1000);
 ```
-On component destroy (`ngOnDestroy`), `clearTimer()` is called. The `CryptoKeyPair` lives only in the Angular DI singleton and is purged on page reload — ensuring the private key can never be recovered after the session ends.
+On component unmount, the `useEffect` cleanup function calls `clearInterval(timerRef.current)`. The `CryptoKeyPair` lives only in `keyPairRef` (a `useRef`) and is discarded on page reload — ensuring the private key can never be recovered after the session ends.
 
 ---
 
@@ -594,7 +599,7 @@ Alias getters `getPatientId()`, `getDoctorId()`, `getLastUpdated()` exist for DT
 | System proxy token hardcoded in `application.properties` | Both nodes | **High** | Externalize to `MEDNODE_PROXY_TOKEN` environment variable |
 | No brute-force protection on login endpoint | `AuthController` | **Medium** | Add Bucket4j token-bucket rate limiter or Spring Security lockout |
 | Inter-service auth uses static string comparison | `VaultRecordController` | **Medium** | Migrate to HMAC-signed request envelope or mutual TLS |
-| 60-second data lease relies on client-side timer only | `DoctorDashboardComponent` | **Low** | Complement with server-issued time-limited signed access tokens |
+| 60-second data lease relies on client-side timer only | `DoctorDashboardPage.tsx` | **Low** | Complement with server-issued time-limited signed access tokens |
 
 ### 5.2 Structural Gaps Identified
 
@@ -620,7 +625,7 @@ Alias getters `getPatientId()`, `getDoctorId()`, `getLastUpdated()` exist for DT
 4. Create `DatabaseStorageAdapter` and `GoogleDriveStorageAdapter implements RecordStoragePort`
 5. Refactor `VaultService` to accept `RecordStoragePort` via strategy pattern; dispatch based on patient `storage_preference`
 6. Add `storage_preference` column (`DATABASE | GOOGLE_DRIVE`) to the `patient_records` table
-7. Implement the OAuth2 consent redirect flow in Angular as a dedicated `StoragePreferenceComponent`
+7. Implement the OAuth2 consent redirect flow in React as a dedicated `StoragePreferencePage.tsx`
 8. Store Google OAuth2 refresh tokens in an encrypted `patient_oauth_tokens` table in Node A's vault DB (never in Node B)
 
 ---
@@ -645,7 +650,7 @@ Alias getters `getPatientId()`, `getDoctorId()`, `getLastUpdated()` exist for DT
 3. Create JPA entities `FhirPatientResource` and `FhirConditionResource` with a `TEXT` column storing raw FHIR JSON
 4. Implement `FhirMigrationService` to convert existing rows to FHIR resources
 5. Serialize FHIR resources with `FhirContext.newJsonParser().encodeResourceToString(resource)` before passing to `AsymmetricEncryptionService`
-6. Update the Angular `DoctorDashboardComponent` to render FHIR JSON fields
+6. Update `DoctorDashboardPage.tsx` to render FHIR JSON fields (replace `bloodGroup`/`allergies` direct access with FHIR resource field paths)
 7. Manage the transition with Flyway versioned migration scripts for zero-downtime rollout
 
 ---
@@ -695,13 +700,17 @@ CREATE TABLE audit_log (
 | Password Hashing | BCryptPasswordEncoder | BCrypt, Cost Factor 10 |
 | Database | PostgreSQL | `17` (Docker `postgres:17-alpine`) |
 | Build Tool | Apache Maven | `3.9.x` |
-| Frontend Framework | Angular (Standalone Components) | `^22.0.0` |
-| Angular CLI | `@angular/cli` | `^22.0.7` |
-| Language (Frontend) | TypeScript | `~6.0.2` |
-| Reactive Library | RxJS | `~7.8.0` |
+| Frontend Build Tool | Vite | `8.x` |
+| Frontend Framework | React | `19.x` |
+| Frontend Styling | Tailwind CSS | `v4` (CSS-first, `@tailwindcss/vite` plugin) |
+| UI Primitives | Shadcn UI (Radix UI) | Latest |
+| Frontend Routing | react-router-dom | `v7` |
+| Frontend HTTP Client | axios | `^1.x` |
+| Language (Frontend) | TypeScript | `6.0+` |
 | Package Manager | npm | `10.9.8` |
 | Node.js Runtime | Node.js (NVM-managed) | `22.23.1` |
 | Browser Cryptography | Web Crypto API (`window.crypto.subtle`) | W3C Standard |
+| **Archived** | Angular (Standalone Components) | `^22.0.0` (preserved in `mednode-frontend-angular-archive/`) |
 
 ---
 
